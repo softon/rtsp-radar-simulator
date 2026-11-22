@@ -1,0 +1,75 @@
+# Python
+__pycache__/
+*.py[cod]
+*$py.class
+*.so
+.Python
+build/
+develop-eggs/
+dist/
+downloads/
+eggs/
+.eggs/
+lib/
+lib64/
+parts/
+sdist/
+var/
+wheels/
+*.egg-info/
+.installed.cfg
+*.egg
+
+# Virtual Environment
+.venv/
+venv/
+env/
+ENV/
+
+# PyTorch / Ultralytics Models & Weights
+*.pt
+*.pth
+*.onnx
+*.engine
+*.tflite
+models/*
+!models/.gitkeep
+
+# Large Media & Video Files
+*.mp4
+*.avi
+*.mkv
+*.mov
+*.h264
+*.hevc
+sample.mp4
+
+# Generated Simulation Data & Caches
+data/*
+!data/.gitkeep
+
+# MediaMTX Binaries and Runtime Files
+bin/mediamtx
+bin/mediamtx.exe
+auto.crt
+auto.key
+
+# Logs & Diagnostics
+*.log
+mediamtx.log
+runs/
+
+# IDE & Editor Files
+.vscode/
+.idea/
+*.swp
+*.swo
+*~
+.directory
+
+# Operating System Files
+.DS_Store
+Thumbs.db
+
+# Manuals (Large PDFs)
+manuals/*.pdf

@@ -1,0 +1,37 @@
+import os
+from dataclasses import dataclass, field
+
+@dataclass
+class SimulatorConfig:
+    # RTSP Configuration
+    rtsp_host: str = "127.0.0.1"
+    rtsp_port: int = 8554
+    rtsp_path: str = "live"
+    
+    # Radar UDP Configuration
+    radar_host: str = "127.0.0.1"
+    radar_port: int = 9000
+    radar_protocol: str = "tcm863_binary"  # "tcm863_binary" or "tcm863_json"
+    radar_rate_hz: float = 20.0            # TCM863 runs at ~12.5Hz to 20Hz (~50-80ms)
+    
+    # YOLO & Tracking Configuration
+    model_path: str = "models/yolo11n.pt"
+    device: str = "cuda:0"                 # "cuda:0" or "cpu"
+    conf_threshold: float = 0.35
+    iou_threshold: float = 0.45
+    tracker: str = "bytetrack.yaml"
+    vehicle_classes: list = field(default_factory=lambda: [2, 3, 5, 7]) # car, motorcycle, bus, truck
+    
+    # Road / Ground Plane Calibration (Default heuristics for road traffic)
+    road_min_dist_m: float = 10.0          # Distance at bottom of camera frame (meters)
+    road_max_dist_m: float = 120.0         # Distance near horizon/vanishing point (meters)
+    road_width_m: float = 14.0             # Approx road width visible (meters)
+    lane_count: int = 3                    # Number of lanes
+    
+    # Binary paths
+    mediamtx_bin: str = "bin/mediamtx"
+    mediamtx_config: str = "bin/mediamtx.yml"
+
+    @property
+    def rtsp_url(self) -> str:
+        return f"rtsp://{self.rtsp_host}:{self.rtsp_port}/{self.rtsp_path}"

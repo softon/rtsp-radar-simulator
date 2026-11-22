@@ -1,0 +1,21 @@
+# Minimal MediaMTX configuration for RTSP Radar Simulator
+logLevel: warn
+logDestinations: [stdout]
+
+# RTSP Server
+rtsp: true
+rtspTransports: [tcp, udp]
+rtspAddress: :8554
+rtpAddress: :8000
+rtcpAddress: :8001
+
+# Disable other protocols to save resources and avoid port conflicts
+rtmp: false
+hls: false
+webrtc: false
+srt: false
+moq: false
+
+# Paths
+paths:
+  all_others:
