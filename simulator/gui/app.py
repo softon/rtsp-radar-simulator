@@ -270,14 +270,16 @@ class MainWindow(QMainWindow):
         kpi_row.setSpacing(10)
         self.card_status = StatCard("STATUS", "IDLE", "#94a3b8")
         self.card_frame = StatCard("VIDEO FRAME", "0 / 0", "#38bdf8")
-        self.card_packets = StatCard("UDP PACKETS SENT", "0", "#a78bfa")
+        self.card_packets = StatCard("PACKETS SENT", "0", "#a78bfa")
         self.card_targets = StatCard("ACTIVE TARGETS", "0", "#22c55e")
+        self.card_clients = StatCard("TCP CLIENTS", "0", "#38bdf8")
         self.card_loop = StatCard("LOOP", "#1", "#f59e0b")
         for card in (
             self.card_status,
             self.card_frame,
             self.card_packets,
             self.card_targets,
+            self.card_clients,
             self.card_loop,
         ):
             kpi_row.addWidget(card)
@@ -508,24 +510,27 @@ class MainWindow(QMainWindow):
         return box
 
     def _build_radar_group(self) -> QGroupBox:
-        box = QGroupBox("3. TCM863 RADAR UDP")
+        box = QGroupBox("3. TCM873 RADAR SERVER")
         layout = QVBoxLayout(box)
         form = QFormLayout()
 
+        self.combo_protocol = QComboBox()
+        self.combo_protocol.addItem("tcm873 (TCP Server - Official)", "tcm873")
+        self.combo_protocol.addItem("tcm863_binary (UDP Legacy)", "tcm863_binary")
+        self.combo_protocol.addItem("tcm863_json (UDP Debug)", "tcm863_json")
+        self.combo_protocol.currentIndexChanged.connect(self._on_protocol_changed)
+        form.addRow("Protocol:", self.combo_protocol)
+
         self.edit_radar_host = QLineEdit("127.0.0.1")
-        self.edit_radar_host.setToolTip("Use 127.0.0.1 for local ANPR or 255.255.255.255 for broadcast")
+        self.edit_radar_host.setToolTip("Bind IP for TCM873 TCP server (127.0.0.1 or 0.0.0.0) or UDP target host")
         self.edit_radar_host.textChanged.connect(self._update_endpoint_displays)
-        form.addRow("Target Host:", self.edit_radar_host)
+        form.addRow("Host / IP:", self.edit_radar_host)
 
         self.spin_radar_port = QSpinBox()
         self.spin_radar_port.setRange(1024, 65535)
-        self.spin_radar_port.setValue(9000)
+        self.spin_radar_port.setValue(50000)
         self.spin_radar_port.valueChanged.connect(self._update_endpoint_displays)
-        form.addRow("UDP Port:", self.spin_radar_port)
-
-        self.combo_protocol = QComboBox()
-        self.combo_protocol.addItems(["tcm863_binary", "tcm863_json"])
-        form.addRow("Protocol:", self.combo_protocol)
+        form.addRow("Radar Port:", self.spin_radar_port)
 
         self.spin_rate_scale = QDoubleSpinBox()
         self.spin_rate_scale.setRange(0.25, 4.0)
@@ -534,6 +539,10 @@ class MainWindow(QMainWindow):
         self.spin_rate_scale.setSuffix("x")
         form.addRow("Playback Speed:", self.spin_rate_scale)
         layout.addLayout(form)
+
+        self.chk_point_cloud = QCheckBox("Enable Point Cloud (TCM873 0xA99A)")
+        self.chk_point_cloud.setChecked(False)
+        layout.addWidget(self.chk_point_cloud)
 
         radar_addr_row = QHBoxLayout()
         self.edit_radar_address = QLineEdit()
@@ -609,6 +618,16 @@ class MainWindow(QMainWindow):
         if path:
             self.edit_tracks.setText(path)
 
+    def _on_protocol_changed(self):
+        proto = self.combo_protocol.currentData()
+        is_tcp = proto == "tcm873"
+        self.chk_point_cloud.setEnabled(is_tcp)
+        if is_tcp and self.spin_radar_port.value() == 9000:
+            self.spin_radar_port.setValue(50000)
+        elif not is_tcp and self.spin_radar_port.value() == 50000:
+            self.spin_radar_port.setValue(9000)
+        self._update_endpoint_displays()
+
     def _update_endpoint_displays(self):
         rtsp_port = self.spin_rtsp_port.value()
         rtsp_path = self.edit_rtsp_path.text().strip().lstrip("/") or "live"
@@ -618,7 +637,9 @@ class MainWindow(QMainWindow):
 
         radar_host = self.edit_radar_host.text().strip() or "127.0.0.1"
         radar_port = self.spin_radar_port.value()
-        radar_addr = f"udp://{radar_host}:{radar_port}"
+        proto = self.combo_protocol.currentData()
+        scheme = "tcp" if proto == "tcm873" else "udp"
+        radar_addr = f"{scheme}://{radar_host}:{radar_port}"
         self.edit_radar_address.setText(radar_addr)
         self.edit_top_radar.setText(radar_addr)
 
@@ -672,6 +693,7 @@ class MainWindow(QMainWindow):
             self.spin_radar_port,
             self.combo_protocol,
             self.spin_rate_scale,
+            self.chk_point_cloud,
             self.spin_min_dist,
             self.spin_max_dist,
             self.spin_road_width,
@@ -797,10 +819,12 @@ class MainWindow(QMainWindow):
         rtsp_path = self.edit_rtsp_path.text().strip().lstrip("/") or "live"
         radar_host = self.edit_radar_host.text().strip() or "127.0.0.1"
         radar_port = self.spin_radar_port.value()
-        protocol = self.combo_protocol.currentText()
+        protocol = self.combo_protocol.currentData()
         loop = self.chk_loop.isChecked()
         transcode = self.chk_transcode.isChecked()
         rate_scale = self.spin_rate_scale.value()
+        lane_count = self.spin_lanes.value()
+        include_pc = self.chk_point_cloud.isChecked()
 
         self._sim_worker = SimulationWorker(
             video_path=video_path,
@@ -813,6 +837,8 @@ class MainWindow(QMainWindow):
             loop=loop,
             transcode=transcode,
             rate_scale=rate_scale,
+            lane_count=lane_count,
+            include_point_cloud=include_pc,
             parent=self,
         )
         self._sim_worker.started_ok.connect(self._on_sim_started)
@@ -866,8 +892,8 @@ class MainWindow(QMainWindow):
         self.card_status.set_value("STREAMING", "#22c55e")
         self._log(
             f"Simulation active -> RTSP: {rtsp_url} | "
-            f"UDP: {self.edit_radar_host.text()}:{self.spin_radar_port.value()} "
-            f"({self.combo_protocol.currentText()})"
+            f"Radar: {self.edit_radar_address.text()} "
+            f"({self.combo_protocol.currentData()})"
         )
 
     def _on_telemetry(self, info: dict):
@@ -878,6 +904,7 @@ class MainWindow(QMainWindow):
         self.card_frame.set_value(f"{frame_id} / {total_frames}")
         self.card_packets.set_value(str(info.get("packets", 0)))
         self.card_targets.set_value(str(len(targets)))
+        self.card_clients.set_value(str(info.get("clients", 0)))
         self.card_loop.set_value(f"#{info.get('loop_count', 0) + 1}")
 
         if info.get("sample_payload"):
@@ -937,6 +964,7 @@ class MainWindow(QMainWindow):
         self.btn_toggle_sim.style().unpolish(self.btn_toggle_sim)
         self.btn_toggle_sim.style().polish(self.btn_toggle_sim)
         self.card_status.set_value("IDLE", "#94a3b8")
+        self.card_clients.set_value("0")
         self.radar_scope.clear_targets()
         self.targets_table.setRowCount(0)
         self.video_preview.show_placeholder("Select a video and click Start Simulation to begin")

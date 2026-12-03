@@ -8,11 +8,11 @@ class SimulatorConfig:
     rtsp_port: int = 8554
     rtsp_path: str = "live"
     
-    # Radar UDP Configuration
+    # Radar Configuration (TCM873 TCP Server defaults; UDP legacy also supported)
     radar_host: str = "127.0.0.1"
-    radar_port: int = 9000
-    radar_protocol: str = "tcm863_binary"  # "tcm863_binary" or "tcm863_json"
-    radar_rate_hz: float = 20.0            # TCM863 runs at ~12.5Hz to 20Hz (~50-80ms)
+    radar_port: int = 50000
+    radar_protocol: str = "tcm873"         # "tcm873" (TCP), "tcm863_binary" (UDP), or "tcm863_json" (UDP)
+    radar_rate_hz: float = 20.0
     
     # YOLO & Tracking Configuration
     model_path: str = "models/yolo11n.pt"

@@ -124,9 +124,9 @@ The CLI utility provides 5 commands:
 
 ---
 
-### 1. `play` — Stream RTSP & Radar UDP
+### 1. `play` — Stream RTSP & Radar Server
 
-Stream the RTSP feed and broadcast synchronized radar packets:
+Stream the RTSP feed and serve synchronized TCM873 (TCP) or TCM863 (UDP) radar packets:
 
 ```bash
 python -m simulator.cli play --input sample.mp4 --tracks data/tracks.json
@@ -135,9 +135,9 @@ python -m simulator.cli play --input sample.mp4 --tracks data/tracks.json
 **Options:**
 - `--rtsp-port`: Port for RTSP server (default: `8554`).
 - `--rtsp-path`: RTSP stream path (default: `live` -> `rtsp://localhost:8554/live`).
-- `--radar-host`: Destination host for UDP radar packets (default: `127.0.0.1` or `255.255.255.255` for LAN broadcast).
-- `--radar-port`: Destination UDP port (default: `9000`).
-- `--protocol`: Protocol format: `tcm863_binary` (default) or `tcm863_json`.
+- `--radar-host`: Bind IP for TCM873 TCP server, or destination host for UDP (default: `127.0.0.1`).
+- `--radar-port`: Radar port (defaults: `50000` for `tcm873` TCP, `9000` for `tcm863_*` UDP).
+- `--protocol`: Protocol format: `tcm873` (default, TCP Server), `tcm863_binary` (UDP), or `tcm863_json` (UDP).
 - `--loop / --no-loop`: Continuously loop video (default: `--loop`).
 - `--transcode / --copy`: Transcode to H.264 via NVENC instead of copy pass-through.
 
@@ -156,6 +156,7 @@ python -m examples.anpr_consumer_example
 ```
 
 **Features:**
+- Connects to both `rtsp://127.0.0.1:8554/live` and TCM873 TCP `127.0.0.1:50000` (with ground-to-pixel projection for bounding boxes).
 - Bounding boxes color-coded by vehicle speed (Green = normal, Orange = moderate, Red = speeding > 80 km/h).
 - Anchored telemetry badges: `[#ID] CLASS | SPEED km/h | DISTANCE m | LANE`.
 - Semi-transparent HUD card with stream status and total tracked targets.
@@ -164,10 +165,10 @@ python -m examples.anpr_consumer_example
 
 ### 3. `listen` — Raw Packet Inspector
 
-Inspect raw decoded radar packets in an interactive terminal table:
+Connect to the TCM873 TCP server (or listen for UDP) and inspect decoded targets in a live terminal table:
 
 ```bash
-python -m simulator.cli listen --port 9000 --protocol tcm863_binary
+python -m simulator.cli listen --port 50000 --protocol tcm873
 ```
 
 ---
@@ -190,58 +191,19 @@ python -m simulator.cli analyze --input your_video.mp4 --output data/tracks.json
 
 ---
 
-## 📡 TCM863 Radar Packet Specification
+## 📡 Nanoradar TCM873 Protocol (`tcm873`, Default)
 
-### Binary Format (`tcm863_binary`)
+Implemented according to [manuals/Communication Protocol.pdf](file:///home/shiburaj/My%20Projects/rtsp-radar-simulator/manuals/Communication%20Protocol.pdf) (V1.0.3):
 
-Packets are transmitted via UDP to port `9000` (configurable).
+- **Transport:** **TCP Server** (radar acts as server on port `50000` by default; ANPR software connects as a TCP client).
+- **Radar Information Transmission (Big-Endian, `0xA5 0x5A`):**
+  - **Summary Information (`0xA7 0x7A`, 35 bytes):** Target count ($N_1$), lane count ($N_2$), point cloud count ($N_3$), device timestamp, device ID, traffic status.
+  - **Target Information (`0xA8 0x8A`, $5 + 40 \times N_1$ bytes):** 16-bit target ID (`[7:0]` + `[15:8]`), longitudinal distance ($0.1\text{ m}$), lateral distance ($0.1\text{ m}$), longitudinal & transverse velocity ($0.1\text{ m/s}$), TCM873 target type (`0=small`, `1=person`, `2=non-motor`, `3=medium`, `4=large`), lane (`1..12`), coil status (`0x4A51`/`0x5157`).
+  - **Traffic Information (`0xA6 0x6A`, $5 + 17 \times N_2$ bytes):** Per-lane flow counts (large/medium/small), time/space occupancy, average speed ($\text{m/s}$), headway.
+  - **Point Cloud Information (`0xA9 0x9A`, $5 + 10 \times N_3$ bytes):** Polar distance, angle, radial velocity, reflection intensity (enabled when `Detect_mode != 0` or enabled in GUI).
+- **Bidirectional Control Commands:** Supports `getVer` (returns `1.0.3`), `getPara`, `setPara` (all Table 5.1 parameter codes), `reboot`, and factory reset (`0x11A = 0x55AA`).
 
-| Field | Type | Size | Description |
-| :--- | :--- | :--- | :--- |
-| **Magic Header** | `bytes` | 2 | `0xAA 0x55` |
-| **Protocol Version** | `uint8` | 1 | `0x01` |
-| **Frame Counter** | `uint32` | 4 | Monotonically increasing sequence number (Big-Endian) |
-| **Timestamp** | `uint32` | 4 | Milliseconds elapsed since stream start |
-| **Target Count ($N$)** | `uint8` | 1 | Number of active targets in this frame (0–128) |
-| **Target Array** | `records` | $N \times 16$ | Repeated 16-byte record per target *(see below)* |
-| **Checksum** | `uint16` | 2 | Sum of preceding bytes modulo 65536 |
-| **Magic Tail** | `bytes` | 2 | `0x0D 0x0A` (`\r\n`) |
-
-#### Target Record Structure (16 Bytes):
-- `Target ID` (`uint16`, 2B): Unique vehicle track identifier.
-- `Distance Y` (`int16`, 2B): Longitudinal distance ahead in meters (scale: $\times 10$, e.g., $450 = 45.0\text{ m}$).
-- `Distance X` (`int16`, 2B): Lateral displacement in meters (scale: $\times 10$, signed, negative = left).
-- `Speed` (`int16`, 2B): Velocity in km/h (scale: $\times 10$, e.g., $625 = 62.5\text{ km/h}$).
-- `Azimuth` (`int16`, 2B): Angle from radar centerline in degrees (scale: $\times 10$).
-- `Lane ID` (`uint8`, 1B): Lane number (1, 2, 3...).
-- `Class ID` (`uint8`, 1B): Target classification (`1=car`, `2=truck`, `3=bus`, `4=motorcycle`, `5=person`).
-- `Confidence` (`uint8`, 1B): Track confidence score (0–100).
-- `Reserved` (`bytes`, 3B): Padding bytes (`0x00 0x00 0x00`).
-
----
-
-### JSON Format (`tcm863_json`)
-
-```json
-{
-  "radar_model": "TCM863",
-  "frame_id": 142,
-  "timestamp": 5.68,
-  "target_count": 2,
-  "targets": [
-    {
-      "id": 12,
-      "x": -3.5,
-      "y": 42.1,
-      "speed_kmh": 68.4,
-      "azimuth_deg": -4.8,
-      "lane": 2,
-      "class": "car",
-      "confidence": 0.91
-    }
-  ]
-}
-```
+*(Legacy UDP modes `tcm863_binary` and `tcm863_json` on port `9000` also remain available.)*
 
 ---
 
@@ -249,26 +211,32 @@ Packets are transmitted via UDP to port `9000` (configurable).
 
 An example consumer is provided in [examples/anpr_consumer_example.py](file:///home/shiburaj/My%20Projects/rtsp-radar-simulator/examples/anpr_consumer_example.py).
 
-### Python Snippet:
+### Python Snippet (TCM873 TCP Client):
 ```python
 import cv2
 import socket
-from simulator.protocols.tcm863_binary import TCM863BinaryProtocol
+from simulator.protocols.tcm873 import TCM873Protocol
+from simulator.tcp_server import extract_tcm873_packets
 
 # 1. Connect to video stream
-cap = cv2.VideoCapture("rtsp://localhost:8554/live")
+cap = cv2.VideoCapture("rtsp://127.0.0.1:8554/live")
 
-# 2. Bind UDP radar socket
-sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
-sock.bind(("0.0.0.0", 9000))
-proto = TCM863BinaryProtocol()
+# 2. Connect to TCM873 Radar TCP Server
+sock = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+sock.connect(("127.0.0.1", 50000))
+proto = TCM873Protocol()
+buf = bytearray()
 
 # In your event loop:
-packet, _ = sock.recvfrom(4096)
-radar_data = proto.decode(packet)
-
-for target in radar_data["targets"]:
-    print(f"Target #{target['id']}: Speed={target['speed_kmh']} km/h, Dist={target['y']}m, Lane={target['lane']}")
+buf.extend(sock.recv(8192))
+for pkt in extract_tcm873_packets(buf):
+    if pkt[4:6] == b"\xA7\x7A":
+        radar_data = proto.decode(pkt)
+        for target in radar_data["targets"]:
+            print(
+                f"Target #{target['id']}: Speed={target['speed_kmh']} km/h "
+                f"({target['speed_mps']} m/s), Dist={target['y']}m, Lane={target['lane']}"
+            )
 ```
 
 ---

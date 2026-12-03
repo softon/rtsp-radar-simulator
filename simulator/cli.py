@@ -12,6 +12,7 @@ from rich.live import Live
 from simulator.config import SimulatorConfig
 from simulator.detector import RadarDetector
 from simulator.rtsp_streamer import RTSPStreamer
+from simulator.tcp_server import TCPRadarServer
 from simulator.udp_emitter import UDPRadarEmitter
 from simulator.protocols import get_protocol
 from simulator.test_client import run_test_listener
@@ -85,9 +86,9 @@ def analyze_cmd(video_path: str, output_path: str, model: str, device: str, conf
 @click.option("--tracks", "-t", "tracks_path", default="data/tracks.json", show_default=True, help="Pre-computed tracks JSON file.")
 @click.option("--rtsp-port", default=8554, show_default=True, help="RTSP server port.")
 @click.option("--rtsp-path", default="live", show_default=True, help="RTSP stream path name.")
-@click.option("--radar-host", default="127.0.0.1", show_default=True, help="Target host for radar UDP packets.")
-@click.option("--radar-port", default=9000, show_default=True, help="Target UDP port for radar packets.")
-@click.option("--protocol", default="tcm863_binary", type=click.Choice(["tcm863_binary", "tcm863_json"]), show_default=True, help="Radar packet format.")
+@click.option("--radar-host", default="127.0.0.1", show_default=True, help="Radar server bind IP (TCP) or target IP (UDP).")
+@click.option("--radar-port", default=None, type=int, help="Radar port (defaults: 50000 for tcm873 TCP, 9000 for UDP).")
+@click.option("--protocol", default="tcm873", type=click.Choice(["tcm873", "tcm863_binary", "tcm863_json"]), show_default=True, help="Radar packet protocol.")
 @click.option("--loop/--no-loop", default=True, show_default=True, help="Continuously loop stream.")
 @click.option("--transcode/--copy", default=False, show_default=True, help="Transcode to H.264 (NVENC) instead of copy.")
 def play_cmd(
@@ -102,7 +103,7 @@ def play_cmd(
     transcode: bool
 ):
     """
-    Step 2: Publishes RTSP video stream and broadcasts synchronized TCM863 radar UDP packets.
+    Step 2: Publishes RTSP video stream and serves synchronized TCM873/TCM863 radar packets.
     """
     tracks_file = Path(tracks_path)
     if not tracks_file.exists():
@@ -110,9 +111,18 @@ def play_cmd(
         console.print("Run [cyan]analyze[/cyan] first: [green]python -m simulator.cli analyze[/green]")
         sys.exit(1)
 
+    is_tcp = protocol == "tcm873"
+    if radar_port is None:
+        radar_port = 50000 if is_tcp else 9000
+
     rtsp_streamer = RTSPStreamer(rtsp_port=rtsp_port, rtsp_path=rtsp_path)
     proto_obj = get_protocol(protocol)
-    emitter = UDPRadarEmitter(host=radar_host, port=radar_port, protocol=proto_obj)
+    if is_tcp:
+        emitter = TCPRadarServer(host=radar_host, port=radar_port, protocol=proto_obj)
+        radar_endpoint = f"tcp://{radar_host}:{radar_port} (TCP Server)"
+    else:
+        emitter = UDPRadarEmitter(host=radar_host, port=radar_port, protocol=proto_obj)
+        radar_endpoint = f"udp://{radar_host}:{radar_port} (UDP)"
 
     import signal
     def sig_handler(signum, frame):
@@ -124,18 +134,17 @@ def play_cmd(
     try:
         console.print("[dim]Starting MediaMTX RTSP server and FFmpeg publisher...[/dim]")
         rtsp_url = rtsp_streamer.start_streaming(video_path, loop=loop, transcode_h264=transcode)
-        
+
         console.print(Panel(
             f"[bold green]RTSP and Radar Simulator Running[/bold green]\n\n"
             f"📹 [bold]Camera RTSP URL:[/bold] [cyan]{rtsp_url}[/cyan]\n"
-            f"📡 [bold]Radar Destination:[/bold] [yellow]{radar_host}:{radar_port} (UDP)[/yellow]\n"
+            f"📡 [bold]Radar Endpoint:[/bold] [yellow]{radar_endpoint}[/yellow]\n"
             f"📦 [bold]Radar Protocol:[/bold] [magenta]{protocol}[/magenta]\n"
             f"🔄 [bold]Loop Mode:[/bold] {'Enabled' if loop else 'Disabled'}\n\n"
             f"[dim]Connect your ANPR app to both endpoints. Press Ctrl+C to stop.[/dim]",
             title="Simulator Active"
         ))
 
-        # Shared state for live monitoring
         stats = {
             "packets": 0,
             "current_frame": 0,
@@ -151,7 +160,6 @@ def play_cmd(
             stats["loop_count"] = loop_idx
             stats["targets"] = frame.targets
 
-        # Start UDP replay loop in a background thread
         replay_thread = threading.Thread(
             target=emitter.replay_tracks,
             args=(tracks_path,),
@@ -160,7 +168,6 @@ def play_cmd(
         )
         replay_thread.start()
 
-        # Display interactive terminal dashboard
         with Live(console=console, refresh_per_second=4) as live_view:
             while replay_thread.is_alive():
                 table = Table(title=f"Live Simulation Status (Loop #{stats['loop_count'] + 1})")
@@ -168,8 +175,10 @@ def play_cmd(
                 table.add_column("Value")
 
                 table.add_row("RTSP URL", f"[cyan]{rtsp_url}[/cyan]")
-                table.add_row("Radar UDP Target", f"[yellow]{radar_host}:{radar_port}[/yellow]")
-                table.add_row("Packets Broadcasted", str(stats["packets"]))
+                table.add_row("Radar Endpoint", f"[yellow]{radar_endpoint}[/yellow]")
+                if is_tcp:
+                    table.add_row("Connected TCP Clients", str(emitter.client_count))
+                table.add_row("Packets Sent", str(stats["packets"]))
                 table.add_row("Current Video Frame", str(stats["current_frame"]))
                 table.add_row("Active Radar Targets", f"[bold green]{stats['target_count']}[/bold green]")
 
@@ -194,26 +203,32 @@ def play_cmd(
 
 
 @cli.command("listen")
-@click.option("--host", "-h", default="0.0.0.0", show_default=True, help="Listen host interface.")
-@click.option("--port", "-p", default=9000, show_default=True, help="Listen UDP port.")
-@click.option("--protocol", default="tcm863_binary", type=click.Choice(["tcm863_binary", "tcm863_json"]), show_default=True, help="Packet protocol format.")
+@click.option("--host", "-h", default="127.0.0.1", show_default=True, help="Radar server IP (TCP) or bind IP (UDP).")
+@click.option("--port", "-p", default=None, type=int, help="Radar port (defaults: 50000 for tcm873 TCP, 9000 for UDP).")
+@click.option("--protocol", default="tcm873", type=click.Choice(["tcm873", "tcm863_binary", "tcm863_json"]), show_default=True, help="Packet protocol format.")
 def listen_cmd(host: str, port: int, protocol: str):
     """
-    Test tool: Listens for incoming radar UDP packets and displays live decoded target metrics.
+    Test tool: Connects to TCM873 TCP server (or listens for UDP) and displays live decoded targets.
     """
+    if port is None:
+        port = 50000 if protocol == "tcm873" else 9000
     run_test_listener(host=host, port=port, protocol_name=protocol)
 
 
 @cli.command("view")
 @click.option("--rtsp-url", default="rtsp://127.0.0.1:8554/live", show_default=True, help="RTSP camera stream URL.")
-@click.option("--radar-port", default=9000, show_default=True, help="UDP port where radar packets arrive.")
-def view_cmd(rtsp_url: str, radar_port: int):
+@click.option("--radar-host", default="127.0.0.1", show_default=True, help="Radar server IP (for TCM873 TCP).")
+@click.option("--radar-port", default=None, type=int, help="Radar port (defaults: 50000 for tcm873 TCP, 9000 for UDP).")
+@click.option("--protocol", default="tcm873", type=click.Choice(["tcm873", "tcm863_binary", "tcm863_json"]), show_default=True, help="Radar packet protocol.")
+def view_cmd(rtsp_url: str, radar_host: str, radar_port: int, protocol: str):
     """
     Visual Sensor Fusion Demo: Displays RTSP camera feed with real-time radar bounding boxes,
     speed tags, and telemetry overlays.
     """
+    if radar_port is None:
+        radar_port = 50000 if protocol == "tcm873" else 9000
     from examples.anpr_consumer_example import main as run_consumer
-    run_consumer(rtsp_url=rtsp_url, radar_port=radar_port)
+    run_consumer(rtsp_url=rtsp_url, radar_host=radar_host, radar_port=radar_port, protocol_name=protocol)
 
 
 @cli.command("gui")

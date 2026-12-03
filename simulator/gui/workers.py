@@ -15,6 +15,7 @@ from simulator.gui.widgets import render_annotated_frame
 from simulator.models import RadarFrame
 from simulator.protocols import get_protocol
 from simulator.rtsp_streamer import RTSPStreamer
+from simulator.tcp_server import TCPRadarServer
 from simulator.udp_emitter import UDPRadarEmitter
 
 
@@ -222,6 +223,8 @@ class SimulationWorker(QThread):
         loop: bool,
         transcode: bool,
         rate_scale: float = 1.0,
+        lane_count: int = 3,
+        include_point_cloud: bool = False,
         parent=None,
     ):
         super().__init__(parent)
@@ -235,9 +238,11 @@ class SimulationWorker(QThread):
         self.loop = loop
         self.transcode = transcode
         self.rate_scale = rate_scale
+        self.lane_count = lane_count
+        self.include_point_cloud = include_point_cloud
 
         self._rtsp_streamer: Optional[RTSPStreamer] = None
-        self._emitter: Optional[UDPRadarEmitter] = None
+        self._emitter = None
         self._preview_worker: Optional[PreviewWorker] = None
         self._stop_requested = False
 
@@ -257,12 +262,25 @@ class SimulationWorker(QThread):
                 rtsp_port=self.rtsp_port,
                 rtsp_path=self.rtsp_path,
             )
-            proto = get_protocol(self.protocol_name)
-            self._emitter = UDPRadarEmitter(
-                host=self.radar_host,
-                port=self.radar_port,
-                protocol=proto,
-            )
+            is_tcp = self.protocol_name == "tcm873"
+            if is_tcp:
+                proto = get_protocol(
+                    self.protocol_name,
+                    lane_count=self.lane_count,
+                    include_point_cloud=self.include_point_cloud,
+                )
+                self._emitter = TCPRadarServer(
+                    host=self.radar_host,
+                    port=self.radar_port,
+                    protocol=proto,
+                )
+            else:
+                proto = get_protocol(self.protocol_name)
+                self._emitter = UDPRadarEmitter(
+                    host=self.radar_host,
+                    port=self.radar_port,
+                    protocol=proto,
+                )
 
             rtsp_url = self._rtsp_streamer.start_streaming(
                 self.video_path,
@@ -289,7 +307,7 @@ class SimulationWorker(QThread):
                         if self.protocol_name == "tcm863_json":
                             sample_hex = encoded.decode("utf-8", errors="replace")
                         else:
-                            sample_hex = f"[{len(encoded)}B] {encoded[:32].hex(' ')}..."
+                            sample_hex = f"[{len(encoded)}B] {encoded[:36].hex(' ')}..."
                     except Exception:
                         pass
 
@@ -297,6 +315,7 @@ class SimulationWorker(QThread):
                         "frame_id": frame.frame_id,
                         "timestamp": frame.timestamp,
                         "packets": self._emitter.total_packets_sent if self._emitter else 0,
+                        "clients": self._emitter.client_count if self._emitter else 0,
                         "loop_count": loop_idx,
                         "targets": frame.targets,
                         "sample_payload": sample_hex,
