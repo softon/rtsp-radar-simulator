@@ -3,6 +3,7 @@
 import json
 import threading
 import time
+import traceback
 from typing import Dict, List, Optional
 
 import cv2
@@ -64,7 +65,9 @@ class AnalyzeWorker(QThread):
             else:
                 self.completed.emit(metadata)
         except Exception as exc:
-            self.error.emit(str(exc))
+            msg = str(exc).strip() or repr(exc)
+            tb = traceback.format_exc()
+            self.error.emit(f"{msg}\n\n{tb}")
 
 
 class PreviewWorker(QThread):

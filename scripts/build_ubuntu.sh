@@ -28,6 +28,16 @@ if [ -f "$ROOT_DIR/sample.mp4" ] && [ ! -f "$DIST_DIR/sample.mp4" ]; then
   cp "$ROOT_DIR/sample.mp4" "$DIST_DIR/sample.mp4"
 fi
 
+# Ensure NVIDIA/cuDNN shared libs in _internal/nvidia/*/lib are discoverable via _internal/
+"$PYTHON_BIN" -c "
+from pathlib import Path
+internal = Path('$DIST_DIR/_internal')
+for so in internal.glob('nvidia/*/lib/*.so*'):
+    target = internal / so.name
+    if not target.exists():
+        target.symlink_to(so.relative_to(internal))
+"
+
 ARCHIVE_PATH="$ROOT_DIR/dist/rtsp-radar-simulator-ubuntu-x86_64.tar.gz"
 echo "==> Creating distributable archive: $ARCHIVE_PATH"
 tar -C "$ROOT_DIR/dist" -czf "$ARCHIVE_PATH" rtsp-radar-simulator

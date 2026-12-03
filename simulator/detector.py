@@ -51,17 +51,34 @@ class RadarDetector:
             h, w = frame.shape[:2]
             self.initialize_projector(w, h)
 
-        # Run tracking (ByteTrack) on traffic vehicle classes
-        results = self.model.track(
-            source=frame,
-            persist=True,
-            classes=self.config.vehicle_classes,
-            conf=self.config.conf_threshold,
-            iou=self.config.iou_threshold,
-            tracker=self.config.tracker,
-            verbose=False,
-            device=self.config.device
-        )
+        # Run tracking (ByteTrack) on traffic vehicle classes (auto-fallback to CPU if CUDA/cuDNN fails)
+        try:
+            results = self.model.track(
+                source=frame,
+                persist=True,
+                classes=self.config.vehicle_classes,
+                conf=self.config.conf_threshold,
+                iou=self.config.iou_threshold,
+                tracker=self.config.tracker,
+                verbose=False,
+                device=self.config.device
+            )
+        except Exception as exc:
+            if str(self.config.device).startswith("cuda"):
+                print(f"[Detector] CUDA tracking failed ({exc!r}); falling back to CPU.")
+                self.config.device = "cpu"
+                results = self.model.track(
+                    source=frame,
+                    persist=True,
+                    classes=self.config.vehicle_classes,
+                    conf=self.config.conf_threshold,
+                    iou=self.config.iou_threshold,
+                    tracker=self.config.tracker,
+                    verbose=False,
+                    device="cpu"
+                )
+            else:
+                raise
 
         radar_targets: List[RadarTarget] = []
         active_track_ids: List[int] = []

@@ -670,7 +670,7 @@ class MainWindow(QMainWindow):
         tracks_path = self.edit_tracks.text().strip()
         if not tracks_path or not Path(tracks_path).exists():
             self._tracks_meta = None
-            self.lbl_tracks_status.setText("Tracks cache not found — click 'Analyze Video' first.")
+            self.lbl_tracks_status.setText("No tracks cache yet — click 'Analyze Video' below to generate.")
             self.lbl_tracks_status.setStyleSheet("color: #f59e0b; font-size: 12px;")
             return
 
