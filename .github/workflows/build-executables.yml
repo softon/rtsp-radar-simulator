@@ -1,0 +1,61 @@
+name: Build Standalone Executables (Ubuntu & Windows)
+
+on:
+  workflow_dispatch:
+  push:
+    tags:
+      - "v*"
+
+jobs:
+  build-ubuntu:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.10"
+      - name: Install dependencies (CPU PyTorch for portable bundle)
+        run: |
+          python -m pip install --upgrade pip
+          pip install torch torchvision --index-url https://download.pytorch.org/whl/cpu
+          pip install -r requirements.txt pyinstaller
+      - name: Fetch MediaMTX & YOLO11n weights
+        run: |
+          mkdir -p bin models
+          python -c "from simulator.resources import resolve_mediamtx_binary; import shutil; shutil.copy2(resolve_mediamtx_binary(), 'bin/mediamtx')"
+          chmod +x bin/mediamtx
+          python -c "from ultralytics import YOLO; import shutil; YOLO('yolo11n.pt'); shutil.move('yolo11n.pt', 'models/yolo11n.pt')"
+      - name: Build Ubuntu bundle
+        run: |
+          pyinstaller --noconfirm --clean packaging/rtsp_radar_simulator.spec
+          tar -C dist -czf dist/rtsp-radar-simulator-ubuntu-x86_64.tar.gz rtsp-radar-simulator
+      - uses: actions/upload-artifact@v4
+        with:
+          name: rtsp-radar-simulator-ubuntu-x86_64
+          path: dist/rtsp-radar-simulator-ubuntu-x86_64.tar.gz
+
+  build-windows:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.10"
+      - name: Install dependencies (CPU PyTorch for portable bundle)
+        run: |
+          python -m pip install --upgrade pip
+          pip install torch torchvision --index-url https://download.pytorch.org/whl/cpu
+          pip install -r requirements.txt pyinstaller
+      - name: Fetch MediaMTX & YOLO11n weights
+        run: |
+          mkdir -p bin models
+          python -c "from simulator.resources import resolve_mediamtx_binary; import shutil; shutil.copy2(resolve_mediamtx_binary(), 'bin/mediamtx.exe')"
+          python -c "from ultralytics import YOLO; import shutil; YOLO('yolo11n.pt'); shutil.move('yolo11n.pt', 'models/yolo11n.pt')"
+      - name: Build Windows bundle
+        run: |
+          pyinstaller --noconfirm --clean packaging/rtsp_radar_simulator.spec
+          Compress-Archive -Path dist\rtsp-radar-simulator -DestinationPath dist\rtsp-radar-simulator-windows-x86_64.zip -Force
+      - uses: actions/upload-artifact@v4
+        with:
+          name: rtsp-radar-simulator-windows-x86_64
+          path: dist/rtsp-radar-simulator-windows-x86_64.zip

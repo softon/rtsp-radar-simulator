@@ -8,6 +8,38 @@ import time
 from pathlib import Path
 from typing import Optional
 
+from simulator.resources import resolve_ffmpeg_binary, resolve_mediamtx_binary
+
+
+def _terminate_process(proc: Optional[subprocess.Popen]):
+    """Cross-platform clean process tree termination (Linux + Windows)."""
+    if proc is None:
+        return
+    try:
+        if os.name == "nt":
+            proc.terminate()
+            proc.wait(timeout=2.0)
+        else:
+            os.killpg(os.getpgid(proc.pid), signal.SIGTERM)
+            proc.wait(timeout=2.0)
+    except Exception:
+        try:
+            if os.name == "nt":
+                proc.kill()
+            else:
+                os.killpg(os.getpgid(proc.pid), signal.SIGKILL)
+        except Exception:
+            pass
+
+
+def _popen_kwargs() -> dict:
+    """Platform-specific Popen isolation flags (detaches process group / hides Windows console)."""
+    if os.name == "nt":
+        flags = getattr(subprocess, "CREATE_NEW_PROCESS_GROUP", 0) | getattr(subprocess, "CREATE_NO_WINDOW", 0)
+        return {"creationflags": flags}
+    return {"start_new_session": True}
+
+
 class RTSPStreamer:
     """
     Manages the MediaMTX RTSP server and the FFmpeg video publisher.
@@ -16,11 +48,11 @@ class RTSPStreamer:
 
     def __init__(
         self,
-        mediamtx_bin: str = "bin/mediamtx",
+        mediamtx_bin: Optional[str] = None,
         rtsp_port: int = 8554,
-        rtsp_path: str = "live"
+        rtsp_path: str = "live",
     ):
-        self.mediamtx_bin = Path(mediamtx_bin)
+        self.mediamtx_bin = mediamtx_bin
         self.rtsp_port = rtsp_port
         self.rtsp_path = rtsp_path
 
@@ -67,30 +99,24 @@ paths:
     def start_mediamtx(self):
         """Starts the local MediaMTX server if not already running."""
         if self.is_port_in_use(self.rtsp_port):
-            # Port already in use, assuming external or existing MediaMTX is active
             return
 
-        if not self.mediamtx_bin.exists():
-            raise FileNotFoundError(
-                f"MediaMTX binary not found at {self.mediamtx_bin}. "
-                "Ensure it exists in bin/ and is executable."
-            )
+        mtx_path = resolve_mediamtx_binary(self.mediamtx_bin)
 
         temp_file = tempfile.NamedTemporaryFile(mode="w", suffix=".yml", delete=False)
         temp_file.write(self._generate_config_content())
         temp_file.close()
         self._temp_config = Path(temp_file.name)
 
-        cmd = [str(self.mediamtx_bin.resolve()), str(self._temp_config.resolve())]
+        cmd = [str(mtx_path), str(self._temp_config.resolve())]
 
         self._mediamtx_proc = subprocess.Popen(
             cmd,
             stdout=subprocess.DEVNULL,
             stderr=subprocess.DEVNULL,
-            preexec_fn=os.setsid
+            **_popen_kwargs(),
         )
 
-        # Wait for MediaMTX to bind the RTSP port
         start_time = time.time()
         while time.time() - start_time < 5.0:
             if self.is_port_in_use(self.rtsp_port):
@@ -103,7 +129,7 @@ paths:
         self,
         video_path: str,
         loop: bool = True,
-        transcode_h264: bool = False
+        transcode_h264: bool = False,
     ) -> str:
         """
         Publishes the video file to MediaMTX via FFmpeg in real-time.
@@ -111,41 +137,42 @@ paths:
         """
         self.start_mediamtx()
 
+        ffmpeg_bin = resolve_ffmpeg_binary()
         rtsp_url = f"rtsp://127.0.0.1:{self.rtsp_port}/{self.rtsp_path}"
         loop_flag = "-1" if loop else "0"
 
-        # Construct FFmpeg command
         cmd = [
-            "ffmpeg",
-            "-re",                          # Read input at native framerate
-            "-stream_loop", loop_flag,      # Infinite loop
-            "-i", str(video_path),
-            "-an"                           # Traffic radar videos don't need audio
+            ffmpeg_bin,
+            "-re",
+            "-stream_loop",
+            loop_flag,
+            "-i",
+            str(video_path),
+            "-an",
         ]
 
         if transcode_h264:
-            # Check for NVENC GPU acceleration
-            cmd.extend([
-                "-c:v", "h264_nvenc",
-                "-preset", "p4",
-                "-tune", "ull",             # Ultra-low latency
-                "-g", "25",                 # 1s keyframe interval
-            ])
+            use_nvenc = False
+            try:
+                import torch
+                use_nvenc = torch.cuda.is_available()
+            except Exception:
+                pass
+
+            if use_nvenc:
+                cmd.extend(["-c:v", "h264_nvenc", "-preset", "p4", "-tune", "ull", "-g", "25"])
+            else:
+                cmd.extend(["-c:v", "libx264", "-preset", "ultrafast", "-tune", "zerolatency", "-g", "25"])
         else:
-            # Direct pass-through copy for 0% CPU usage
             cmd.extend(["-c:v", "copy"])
 
-        cmd.extend([
-            "-f", "rtsp",
-            "-rtsp_transport", "tcp",
-            rtsp_url
-        ])
+        cmd.extend(["-f", "rtsp", "-rtsp_transport", "tcp", rtsp_url])
 
         self._ffmpeg_proc = subprocess.Popen(
             cmd,
             stdout=subprocess.DEVNULL,
             stderr=subprocess.DEVNULL,
-            preexec_fn=os.setsid
+            **_popen_kwargs(),
         )
 
         return rtsp_url
@@ -156,27 +183,12 @@ paths:
             atexit.unregister(self.stop)
         except Exception:
             pass
-        if self._ffmpeg_proc:
-            try:
-                os.killpg(os.getpgid(self._ffmpeg_proc.pid), signal.SIGTERM)
-                self._ffmpeg_proc.wait(timeout=2.0)
-            except Exception:
-                try:
-                    os.killpg(os.getpgid(self._ffmpeg_proc.pid), signal.SIGKILL)
-                except Exception:
-                    pass
-            self._ffmpeg_proc = None
 
-        if self._mediamtx_proc:
-            try:
-                os.killpg(os.getpgid(self._mediamtx_proc.pid), signal.SIGTERM)
-                self._mediamtx_proc.wait(timeout=2.0)
-            except Exception:
-                try:
-                    os.killpg(os.getpgid(self._mediamtx_proc.pid), signal.SIGKILL)
-                except Exception:
-                    pass
-            self._mediamtx_proc = None
+        _terminate_process(self._ffmpeg_proc)
+        self._ffmpeg_proc = None
+
+        _terminate_process(self._mediamtx_proc)
+        self._mediamtx_proc = None
 
         if self._temp_config and self._temp_config.exists():
             try:

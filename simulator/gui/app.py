@@ -36,6 +36,7 @@ from PySide6.QtWidgets import (
 )
 
 from simulator.config import SimulatorConfig
+from simulator.resources import get_writable_data_dir, resolve_resource_path
 from simulator.gui.widgets import (
     RadarScopeWidget,
     VideoPreviewWidget,
@@ -410,7 +411,8 @@ class MainWindow(QMainWindow):
         # Video input row
         layout.addWidget(QLabel("Input Video (MP4):"))
         vid_row = QHBoxLayout()
-        default_vid = "sample.mp4" if Path("sample.mp4").exists() else ""
+        resolved_vid = resolve_resource_path("sample.mp4")
+        default_vid = str(resolved_vid) if resolved_vid.exists() else ""
         self.edit_video = QLineEdit(default_vid)
         btn_vid = QPushButton("Browse")
         btn_vid.clicked.connect(self._browse_video)
@@ -421,7 +423,13 @@ class MainWindow(QMainWindow):
         # Tracks cache row
         layout.addWidget(QLabel("Precomputed Tracks Cache (JSON):"))
         trk_row = QHBoxLayout()
-        self.edit_tracks = QLineEdit("data/tracks.json")
+        resolved_tracks = resolve_resource_path("data/tracks.json")
+        default_tracks = (
+            str(resolved_tracks)
+            if resolved_tracks.exists()
+            else str(get_writable_data_dir() / "tracks.json")
+        )
+        self.edit_tracks = QLineEdit(default_tracks)
         self.edit_tracks.textChanged.connect(self._refresh_tracks_status)
         btn_trk = QPushButton("Browse")
         btn_trk.clicked.connect(self._browse_tracks)
@@ -438,8 +446,9 @@ class MainWindow(QMainWindow):
         self.combo_model = QComboBox()
         self.combo_model.setEditable(True)
         for m in ("models/yolo11n.pt", "models/yolov8n.pt"):
-            if Path(m).exists():
-                self.combo_model.addItem(m)
+            resolved_m = resolve_resource_path(m)
+            if resolved_m.exists():
+                self.combo_model.addItem(str(resolved_m))
         if self.combo_model.count() == 0:
             self.combo_model.addItem("models/yolo11n.pt")
         yolo_form.addRow("YOLO Model:", self.combo_model)
@@ -602,10 +611,11 @@ class MainWindow(QMainWindow):
         )
         if path:
             self.edit_video.setText(path)
-            # Suggest matching tracks path if default is used
+            # Suggest matching writable tracks path if default is used
             stem = Path(path).stem
-            if self.edit_tracks.text() == "data/tracks.json" and stem != "sample":
-                self.edit_tracks.setText(f"data/{stem}_tracks.json")
+            current_tracks = self.edit_tracks.text()
+            if current_tracks.endswith("tracks.json") and stem != "sample":
+                self.edit_tracks.setText(str(get_writable_data_dir() / f"{stem}_tracks.json"))
 
     def _browse_tracks(self):
         path, _ = QFileDialog.getSaveFileName(

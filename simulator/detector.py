@@ -8,6 +8,7 @@ from ultralytics import YOLO
 from simulator.models import RadarFrame, RadarTarget
 from simulator.projection import GroundProjector
 from simulator.config import SimulatorConfig
+from simulator.resources import resolve_resource_path
 
 class RadarDetector:
     """
@@ -18,11 +19,10 @@ class RadarDetector:
     def __init__(self, config: Optional[SimulatorConfig] = None):
         self.config = config or SimulatorConfig()
         
-        # Determine model path
-        model_path = Path(self.config.model_path)
+        # Determine model path (supports frozen PyInstaller bundles)
+        model_path = resolve_resource_path(self.config.model_path)
         if not model_path.exists():
-            # Fallback to yolov8n.pt if yolo11n.pt is missing
-            alt_path = Path("models/yolov8n.pt")
+            alt_path = resolve_resource_path("models/yolov8n.pt")
             if alt_path.exists():
                 model_path = alt_path
 

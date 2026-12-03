@@ -241,10 +241,47 @@ for pkt in extract_tcm873_packets(buf):
 
 ---
 
+## 📦 Building Standalone Executables (Ubuntu & Windows)
+
+You can package the entire simulator (Python, PySide6 GUI, PyTorch, Ultralytics, OpenCV, YOLO weights, MediaMTX, and static FFmpeg) into a self-contained bundle so end users do **not** need to install Python, FFmpeg, or any dependencies on their machine.
+
+### Build on Ubuntu (Linux x86_64)
+```bash
+chmod +x scripts/build_ubuntu.sh
+./scripts/build_ubuntu.sh
+```
+Outputs:
+- Executable folder: `dist/rtsp-radar-simulator/rtsp-radar-simulator`
+- Distributable archive: `dist/rtsp-radar-simulator-ubuntu-x86_64.tar.gz`
+
+To run on any Ubuntu machine (no installation needed):
+```bash
+tar -xzf rtsp-radar-simulator-ubuntu-x86_64.tar.gz
+./rtsp-radar-simulator/rtsp-radar-simulator
+```
+
+### Build on Windows (x86_64)
+Run on a Windows machine with Python 3.10+ installed (automatically downloads `mediamtx.exe`, bundles static `ffmpeg.exe` via `imageio-ffmpeg`, and packages everything):
+```bat
+scripts\build_windows.bat
+```
+Outputs:
+- Executable folder: `dist\rtsp-radar-simulator\rtsp-radar-simulator.exe`
+- Distributable archive: `dist\rtsp-radar-simulator-windows-x86_64.zip`
+
+Double-click `rtsp-radar-simulator.exe` on any Windows PC to launch the Desktop GUI (or pass CLI arguments like `rtsp-radar-simulator.exe play`).
+
+### Automated Cross-Platform Builds (GitHub Actions)
+A workflow is included at [.github/workflows/build-executables.yml](file:///home/shiburaj/My%20Projects/rtsp-radar-simulator/.github/workflows/build-executables.yml) to build both the Ubuntu `.tar.gz` and Windows `.zip` bundles automatically.
+
+---
+
 ## 📁 Repository Structure
 
 ```
 rtsp-radar-simulator/
+├── .github/workflows/
+│   └── build-executables.yml    # CI workflow for Ubuntu & Windows builds
 ├── bin/
 │   ├── mediamtx                 # Embedded RTSP server binary
 │   └── mediamtx.yml             # RTSP server configuration
@@ -255,17 +292,28 @@ rtsp-radar-simulator/
 ├── models/
 │   ├── yolo11n.pt               # YOLO11 nano weights
 │   └── yolov8n.pt               # YOLOv8 nano weights
+├── packaging/
+│   ├── launcher.py              # Frozen executable GUI/CLI entrypoint
+│   └── rtsp_radar_simulator.spec# Cross-platform PyInstaller spec
+├── scripts/
+│   ├── build_ubuntu.sh          # Ubuntu standalone bundle builder
+│   └── build_windows.bat        # Windows standalone bundle builder
 ├── simulator/
 │   ├── cli.py                   # Main CLI entrypoint
 │   ├── config.py                # System settings & road geometry
 │   ├── detector.py              # YOLO + ByteTrack offline/live analyzer
+│   ├── gui/                     # PySide6 Desktop GUI
 │   ├── models.py                # RadarTarget & RadarFrame data classes
 │   ├── projection.py            # Pixel-to-Ground coordinate & speed estimation
 │   ├── protocols/
 │   │   ├── base.py              # Base protocol interface
-│   │   ├── tcm863_binary.py     # Nanoradar TCM863 binary UDP serializer
+│   │   ├── tcm873.py            # Official Nanoradar TCM873 TCP protocol
+│   │   ├── tcm863_binary.py     # Legacy TCM863 binary UDP serializer
 │   │   └── tcm863_json.py       # JSON UDP serializer
+│   ├── replay.py                # Shared synchronized track replay clock
+│   ├── resources.py             # Cross-platform frozen/source path resolver
 │   ├── rtsp_streamer.py         # MediaMTX + FFmpeg RTSP streaming manager
+│   ├── tcp_server.py            # Multi-client TCM873 TCP radar server
 │   ├── test_client.py           # Real-time packet test listener
 │   └── udp_emitter.py           # UDP socket timing & broadcast engine
 ├── sample.mp4                   # 4K sample traffic video
