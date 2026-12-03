@@ -52,7 +52,19 @@ Designed specifically for **ANPR (Automatic Number Plate Recognition)** and **Tr
 
 ---
 
-## 🚀 Quick Start (Run in 2 Terminals)
+## 🖥️ Quick Start — Desktop GUI (Recommended)
+
+Launch the all-in-one Desktop GUI to browse videos, run YOLO analysis, start/stop the RTSP & Radar streams, and inspect the live bounding-box overlay and 2D radar scope in one window:
+
+```bash
+source .venv/bin/activate
+python -m simulator.cli gui
+```
+*(Or `python -m simulator.gui`)*
+
+---
+
+## 🚀 Quick Start — CLI (Run in 2 Terminals)
 
 ### Terminal 1: Start the RTSP & Radar Simulator
 ```bash
@@ -100,10 +112,11 @@ pip install -r requirements.txt
 
 ## 📖 CLI Command Reference
 
-The CLI utility provides 4 commands:
+The CLI utility provides 5 commands:
 
 | Command | Purpose | Example |
 | :--- | :--- | :--- |
+| **`gui`** | Launches the all-in-one Desktop GUI | `python -m simulator.cli gui` |
 | **`play`** | Streams RTSP camera and broadcasts radar UDP packets | `python -m simulator.cli play` |
 | **`view`** | Opens live camera preview with radar bounding boxes & speed tags | `python -m simulator.cli view` |
 | **`listen`** | Terminal dashboard displaying raw decoded radar packets | `python -m simulator.cli listen` |

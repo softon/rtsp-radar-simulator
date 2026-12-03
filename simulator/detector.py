@@ -110,11 +110,13 @@ class RadarDetector:
         video_path: str,
         output_json_path: str,
         max_frames: Optional[int] = None,
-        progress_callback=None
-    ) -> Dict:
+        progress_callback=None,
+        stop_event=None
+    ) -> Optional[Dict]:
         """
         Processes an entire video offline and saves all radar frames to JSON.
         Guarantees zero inference jitter and microsecond playback sync during runtime.
+        Returns metadata dict, or None if cancelled via stop_event.
         """
         cap = cv2.VideoCapture(video_path)
         if not cap.isOpened():
@@ -134,6 +136,9 @@ class RadarDetector:
         frame_idx = 0
 
         while cap.isOpened():
+            if stop_event is not None and stop_event.is_set():
+                cap.release()
+                return None
             if max_frames and frame_idx >= max_frames:
                 break
             ret, frame = cap.read()

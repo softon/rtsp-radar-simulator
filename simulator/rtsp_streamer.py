@@ -152,6 +152,10 @@ paths:
 
     def stop(self):
         """Stops both FFmpeg publisher and MediaMTX server cleanly."""
+        try:
+            atexit.unregister(self.stop)
+        except Exception:
+            pass
         if self._ffmpeg_proc:
             try:
                 os.killpg(os.getpgid(self._ffmpeg_proc.pid), signal.SIGTERM)

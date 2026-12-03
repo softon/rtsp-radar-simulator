@@ -216,5 +216,14 @@ def view_cmd(rtsp_url: str, radar_port: int):
     run_consumer(rtsp_url=rtsp_url, radar_port=radar_port)
 
 
+@cli.command("gui")
+def gui_cmd():
+    """
+    Launch the Desktop GUI application for easy configuration, analysis, and simulation.
+    """
+    from simulator.gui import launch_gui
+    launch_gui()
+
+
 if __name__ == "__main__":
     cli()
