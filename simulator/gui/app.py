@@ -226,7 +226,7 @@ class MainWindow(QMainWindow):
 
         self._build_ui()
         self._refresh_tracks_status()
-        self._update_rtsp_url_display()
+        self._update_endpoint_displays()
         self._sync_radar_scope_geometry()
 
     def _build_ui(self):
@@ -282,6 +282,44 @@ class MainWindow(QMainWindow):
         ):
             kpi_row.addWidget(card)
         workspace.addLayout(kpi_row)
+
+        # Quick-copy stream endpoints bar
+        endpoints_bar = QWidget()
+        endpoints_bar.setStyleSheet(
+            "background-color: #1e293b; border: 1px solid #334155; border-radius: 8px;"
+        )
+        ep_layout = QHBoxLayout(endpoints_bar)
+        ep_layout.setContentsMargins(10, 6, 10, 6)
+        ep_layout.setSpacing(8)
+
+        lbl_rtsp_tag = QLabel("RTSP Link:")
+        lbl_rtsp_tag.setStyleSheet("color: #94a3b8; font-weight: 600; border: none;")
+        self.edit_top_rtsp = QLineEdit()
+        self.edit_top_rtsp.setReadOnly(True)
+        self.btn_top_copy_rtsp = QPushButton("Copy RTSP")
+        self.btn_top_copy_rtsp.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.btn_top_copy_rtsp.clicked.connect(
+            lambda: self._copy_endpoint(self.edit_top_rtsp.text(), self.btn_top_copy_rtsp, "Copy RTSP", "RTSP Link")
+        )
+
+        lbl_radar_tag = QLabel("Radar Address:")
+        lbl_radar_tag.setStyleSheet("color: #94a3b8; font-weight: 600; border: none;")
+        self.edit_top_radar = QLineEdit()
+        self.edit_top_radar.setReadOnly(True)
+        self.btn_top_copy_radar = QPushButton("Copy Radar")
+        self.btn_top_copy_radar.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.btn_top_copy_radar.clicked.connect(
+            lambda: self._copy_endpoint(self.edit_top_radar.text(), self.btn_top_copy_radar, "Copy Radar", "Radar Address")
+        )
+
+        ep_layout.addWidget(lbl_rtsp_tag)
+        ep_layout.addWidget(self.edit_top_rtsp, 1)
+        ep_layout.addWidget(self.btn_top_copy_rtsp)
+        ep_layout.addSpacing(8)
+        ep_layout.addWidget(lbl_radar_tag)
+        ep_layout.addWidget(self.edit_top_radar, 1)
+        ep_layout.addWidget(self.btn_top_copy_radar)
+        workspace.addWidget(endpoints_bar)
 
         # Center vertical splitter (Video + Scope on top, Table + Logs on bottom)
         main_splitter = QSplitter(Qt.Orientation.Vertical)
@@ -438,11 +476,11 @@ class MainWindow(QMainWindow):
         self.spin_rtsp_port = QSpinBox()
         self.spin_rtsp_port.setRange(1024, 65535)
         self.spin_rtsp_port.setValue(8554)
-        self.spin_rtsp_port.valueChanged.connect(self._update_rtsp_url_display)
+        self.spin_rtsp_port.valueChanged.connect(self._update_endpoint_displays)
         form.addRow("RTSP Port:", self.spin_rtsp_port)
 
         self.edit_rtsp_path = QLineEdit("live")
-        self.edit_rtsp_path.textChanged.connect(self._update_rtsp_url_display)
+        self.edit_rtsp_path.textChanged.connect(self._update_endpoint_displays)
         form.addRow("Stream Path:", self.edit_rtsp_path)
         layout.addLayout(form)
 
@@ -458,25 +496,31 @@ class MainWindow(QMainWindow):
         url_row = QHBoxLayout()
         self.edit_rtsp_url = QLineEdit()
         self.edit_rtsp_url.setReadOnly(True)
-        btn_copy = QPushButton("Copy")
-        btn_copy.clicked.connect(self._copy_rtsp_url)
+        self.btn_copy_rtsp = QPushButton("Copy")
+        self.btn_copy_rtsp.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.btn_copy_rtsp.clicked.connect(
+            lambda: self._copy_endpoint(self.edit_rtsp_url.text(), self.btn_copy_rtsp, "Copy", "RTSP Link")
+        )
         url_row.addWidget(self.edit_rtsp_url, 1)
-        url_row.addWidget(btn_copy)
+        url_row.addWidget(self.btn_copy_rtsp)
         layout.addLayout(url_row)
 
         return box
 
     def _build_radar_group(self) -> QGroupBox:
         box = QGroupBox("3. TCM863 RADAR UDP")
-        form = QFormLayout(box)
+        layout = QVBoxLayout(box)
+        form = QFormLayout()
 
         self.edit_radar_host = QLineEdit("127.0.0.1")
         self.edit_radar_host.setToolTip("Use 127.0.0.1 for local ANPR or 255.255.255.255 for broadcast")
+        self.edit_radar_host.textChanged.connect(self._update_endpoint_displays)
         form.addRow("Target Host:", self.edit_radar_host)
 
         self.spin_radar_port = QSpinBox()
         self.spin_radar_port.setRange(1024, 65535)
         self.spin_radar_port.setValue(9000)
+        self.spin_radar_port.valueChanged.connect(self._update_endpoint_displays)
         form.addRow("UDP Port:", self.spin_radar_port)
 
         self.combo_protocol = QComboBox()
@@ -489,6 +533,19 @@ class MainWindow(QMainWindow):
         self.spin_rate_scale.setValue(1.0)
         self.spin_rate_scale.setSuffix("x")
         form.addRow("Playback Speed:", self.spin_rate_scale)
+        layout.addLayout(form)
+
+        radar_addr_row = QHBoxLayout()
+        self.edit_radar_address = QLineEdit()
+        self.edit_radar_address.setReadOnly(True)
+        self.btn_copy_radar = QPushButton("Copy")
+        self.btn_copy_radar.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.btn_copy_radar.clicked.connect(
+            lambda: self._copy_endpoint(self.edit_radar_address.text(), self.btn_copy_radar, "Copy", "Radar Address")
+        )
+        radar_addr_row.addWidget(self.edit_radar_address, 1)
+        radar_addr_row.addWidget(self.btn_copy_radar)
+        layout.addLayout(radar_addr_row)
 
         return box
 
@@ -552,14 +609,24 @@ class MainWindow(QMainWindow):
         if path:
             self.edit_tracks.setText(path)
 
-    def _update_rtsp_url_display(self):
-        port = self.spin_rtsp_port.value()
-        path = self.edit_rtsp_path.text().strip().lstrip("/") or "live"
-        self.edit_rtsp_url.setText(f"rtsp://127.0.0.1:{port}/{path}")
+    def _update_endpoint_displays(self):
+        rtsp_port = self.spin_rtsp_port.value()
+        rtsp_path = self.edit_rtsp_path.text().strip().lstrip("/") or "live"
+        rtsp_url = f"rtsp://127.0.0.1:{rtsp_port}/{rtsp_path}"
+        self.edit_rtsp_url.setText(rtsp_url)
+        self.edit_top_rtsp.setText(rtsp_url)
 
-    def _copy_rtsp_url(self):
-        QApplication.clipboard().setText(self.edit_rtsp_url.text())
-        self._log(f"Copied RTSP URL: {self.edit_rtsp_url.text()}")
+        radar_host = self.edit_radar_host.text().strip() or "127.0.0.1"
+        radar_port = self.spin_radar_port.value()
+        radar_addr = f"udp://{radar_host}:{radar_port}"
+        self.edit_radar_address.setText(radar_addr)
+        self.edit_top_radar.setText(radar_addr)
+
+    def _copy_endpoint(self, text: str, button: QPushButton, default_text: str, label: str):
+        QApplication.clipboard().setText(text)
+        self._log(f"Copied {label}: {text}")
+        button.setText("Copied!")
+        QTimer.singleShot(1500, lambda: button.setText(default_text))
 
     def _sync_radar_scope_geometry(self):
         self.radar_scope.set_geometry_params(
