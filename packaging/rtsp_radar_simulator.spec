@@ -17,7 +17,7 @@ datas += collect_data_files("ultralytics")
 datas += collect_data_files("imageio_ffmpeg")
 
 # Bundle YOLO weights
-for model_file in ("yolo11n.pt", "yolov8n.pt"):
+for model_file in ("yolo11s.pt", "yolo11n.pt", "yolov8n.pt"):
     m_path = ROOT / "models" / model_file
     if m_path.exists():
         datas.append((str(m_path), "models"))

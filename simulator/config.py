@@ -15,10 +15,11 @@ class SimulatorConfig:
     radar_rate_hz: float = 20.0
     
     # YOLO & Tracking Configuration
-    model_path: str = "models/yolo11n.pt"
+    model_path: str = "models/yolo11s.pt"
     device: str = "cuda:0"                 # "cuda:0" or "cpu"
     conf_threshold: float = 0.35
     iou_threshold: float = 0.45
+    imgsz: int = 1280                      # Higher resolution improves 4K small/far vehicle accuracy
     tracker: str = "bytetrack.yaml"
     vehicle_classes: list = field(default_factory=lambda: [2, 3, 5, 7]) # car, motorcycle, bus, truck
     

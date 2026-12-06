@@ -95,6 +95,18 @@ class GroundProjector:
         lane_idx = int(norm_pos * self.lane_count) + 1
         return max(1, min(self.lane_count, lane_idx))
 
+    def estimate_box_size_m(self, x1: float, y1: float, x2: float, y2: float) -> Tuple[float, float]:
+        """
+        Estimates a bounding box's approximate physical (width_m, height_m)
+        using the perspective road scale at its ground contact row y2.
+        """
+        v_clamped = max(float(y2), self.horizon_y + 10.0)
+        norm_v = (self.frame_height - v_clamped) / max(1.0, (self.frame_height - self.horizon_y))
+        norm_v = max(0.0, min(1.0, norm_v))
+        pixel_road_width = self.frame_width * (1.0 - 0.7 * norm_v)
+        px_per_m = max(1.0, pixel_road_width / max(1.0, self.road_width))
+        return abs(x2 - x1) / px_per_m, abs(y2 - y1) / px_per_m
+
     def update_track(
         self,
         track_id: int,

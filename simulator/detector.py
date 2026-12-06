@@ -1,34 +1,41 @@
 import cv2
 import json
-import time
+from collections import defaultdict
 from pathlib import Path
-from typing import List, Dict, Generator, Optional
+from typing import Dict, List, Optional, Tuple
 from ultralytics import YOLO
 
+from simulator.config import SimulatorConfig
 from simulator.models import RadarFrame, RadarTarget
 from simulator.projection import GroundProjector
-from simulator.config import SimulatorConfig
 from simulator.resources import resolve_resource_path
+
 
 class RadarDetector:
     """
     Runs YOLO multi-object tracking on video frames and converts visual detections
-    into simulated RadarFrame target streams with accurate physical metrics.
+    into simulated RadarFrame target streams with temporal class smoothing and
+    physical-size sanity filtering.
     """
 
     def __init__(self, config: Optional[SimulatorConfig] = None):
         self.config = config or SimulatorConfig()
-        
+
         # Determine model path (supports frozen PyInstaller bundles)
         model_path = resolve_resource_path(self.config.model_path)
         if not model_path.exists():
-            alt_path = resolve_resource_path("models/yolov8n.pt")
-            if alt_path.exists():
-                model_path = alt_path
+            for fallback in ("models/yolo11s.pt", "models/yolo11n.pt", "models/yolov8n.pt"):
+                alt_path = resolve_resource_path(fallback)
+                if alt_path.exists():
+                    model_path = alt_path
+                    break
 
-        # Load YOLO model onto configured device (GPU if available)
         self.model = YOLO(str(model_path))
         self.projector: Optional[GroundProjector] = None
+
+        # Per-track confidence-weighted class voting: track_id -> {cls_id: score}
+        self._class_votes: Dict[int, Dict[int, float]] = defaultdict(lambda: defaultdict(float))
+        self._final_track_classes: Dict[int, int] = {}
 
     def initialize_projector(self, frame_width: int, frame_height: int):
         self.projector = GroundProjector(
@@ -37,46 +44,82 @@ class RadarDetector:
             min_distance_m=self.config.road_min_dist_m,
             max_distance_m=self.config.road_max_dist_m,
             road_width_m=self.config.road_width_m,
-            lane_count=self.config.lane_count
+            lane_count=self.config.lane_count,
+        )
+
+    def _score_and_vote_class(
+        self,
+        track_id: int,
+        cls_id: int,
+        conf: float,
+        bbox: List[int],
+        frame_w: int,
+        frame_h: int,
+    ) -> int:
+        """
+        Accumulates confidence-weighted, edge-aware, and size-sanitized votes
+        for track_id and returns the current winning class_id.
+        """
+        x1, y1, x2, y2 = bbox
+        is_clipped = (
+            x1 <= 4
+            or y1 <= 4
+            or x2 >= (frame_w - 4)
+            or y2 >= (frame_h - 4)
+        )
+        edge_factor = 0.2 if is_clipped else 1.0
+        weight = (conf ** 2) * edge_factor
+
+        # Physical-size sanity weighting for full (unclipped) boxes
+        if not is_clipped and self.projector is not None:
+            est_w_m, est_h_m = self.projector.estimate_box_size_m(x1, y1, x2, y2)
+            # Large vehicles should not be voted as motorcycles, and tiny two-wheelers not as buses/trucks
+            if cls_id == 3 and est_w_m > 2.2 and est_h_m > 2.0:  # motorcycle
+                weight *= 0.15
+            elif cls_id == 2 and est_w_m > 3.2 and est_h_m > 3.8:  # car on full-size truck/bus
+                weight *= 0.35
+            elif cls_id in (5, 7) and est_w_m < 1.3 and est_h_m < 1.5:  # bus/truck on tiny two-wheeler
+                weight *= 0.20
+
+        votes = self._class_votes[track_id]
+        votes[cls_id] += max(0.001, weight)
+        best_cls_id = max(votes, key=votes.get)
+        self._final_track_classes[track_id] = best_cls_id
+        return best_cls_id
+
+    def _track_frame(self, frame: cv2.typing.MatLike, device: str):
+        return self.model.track(
+            source=frame,
+            persist=True,
+            classes=self.config.vehicle_classes,
+            conf=self.config.conf_threshold,
+            iou=self.config.iou_threshold,
+            imgsz=self.config.imgsz,
+            agnostic_nms=True,
+            tracker=self.config.tracker,
+            verbose=False,
+            device=device,
         )
 
     def process_frame(
         self,
         frame: cv2.typing.MatLike,
         frame_id: int,
-        timestamp: float
+        timestamp: float,
     ) -> RadarFrame:
         """Processes a single BGR video frame and returns a RadarFrame."""
+        frame_h, frame_w = frame.shape[:2]
         if self.projector is None:
-            h, w = frame.shape[:2]
-            self.initialize_projector(w, h)
+            self.initialize_projector(frame_w, frame_h)
 
         # Run tracking (ByteTrack) on traffic vehicle classes (auto-fallback to CPU if CUDA/cuDNN fails)
         try:
-            results = self.model.track(
-                source=frame,
-                persist=True,
-                classes=self.config.vehicle_classes,
-                conf=self.config.conf_threshold,
-                iou=self.config.iou_threshold,
-                tracker=self.config.tracker,
-                verbose=False,
-                device=self.config.device
-            )
+            results = self._track_frame(frame, self.config.device)
         except Exception as exc:
             if str(self.config.device).startswith("cuda"):
                 print(f"[Detector] CUDA tracking failed ({exc!r}); falling back to CPU.")
                 self.config.device = "cpu"
-                results = self.model.track(
-                    source=frame,
-                    persist=True,
-                    classes=self.config.vehicle_classes,
-                    conf=self.config.conf_threshold,
-                    iou=self.config.iou_threshold,
-                    tracker=self.config.tracker,
-                    verbose=False,
-                    device="cpu"
-                )
+                results = self._track_frame(frame, "cpu")
             else:
                 raise
 
@@ -86,15 +129,22 @@ class RadarDetector:
         if results and len(results) > 0 and results[0].boxes is not None:
             boxes = results[0].boxes
             for i in range(len(boxes)):
-                # Get tracking ID (might be None on first detection frame before confirmation)
                 track_id = int(boxes.id[i]) if boxes.id is not None else (i + 1000)
-                cls_id = int(boxes.cls[i])
+                raw_cls_id = int(boxes.cls[i])
                 conf = float(boxes.conf[i])
-                cls_name = self.model.names.get(cls_id, "vehicle")
                 xyxy = boxes.xyxy[i].cpu().numpy().astype(int).tolist()
 
+                stable_cls_id = self._score_and_vote_class(
+                    track_id=track_id,
+                    cls_id=raw_cls_id,
+                    conf=conf,
+                    bbox=xyxy,
+                    frame_w=frame_w,
+                    frame_h=frame_h,
+                )
+                cls_name = self.model.names.get(stable_cls_id, "vehicle")
+
                 x1, y1, x2, y2 = xyxy
-                # Bottom-center represents contact point with ground plane
                 foot_u = (x1 + x2) / 2.0
                 foot_v = float(y2)
 
@@ -102,21 +152,23 @@ class RadarDetector:
                     track_id=track_id,
                     timestamp=timestamp,
                     u=foot_u,
-                    v=foot_v
+                    v=foot_v,
                 )
 
-                radar_targets.append(RadarTarget(
-                    id=track_id,
-                    x=x_m,
-                    y=y_m,
-                    speed_kmh=speed_kmh,
-                    lane=lane,
-                    target_class=cls_name,
-                    class_id=cls_id,
-                    azimuth_deg=azimuth_deg,
-                    confidence=conf,
-                    bbox=[x1, y1, x2, y2]
-                ))
+                radar_targets.append(
+                    RadarTarget(
+                        id=track_id,
+                        x=x_m,
+                        y=y_m,
+                        speed_kmh=speed_kmh,
+                        lane=lane,
+                        target_class=cls_name,
+                        class_id=stable_cls_id,
+                        azimuth_deg=azimuth_deg,
+                        confidence=conf,
+                        bbox=[x1, y1, x2, y2],
+                    )
+                )
                 active_track_ids.append(track_id)
 
         self.projector.prune_old_tracks(active_track_ids)
@@ -128,12 +180,11 @@ class RadarDetector:
         output_json_path: str,
         max_frames: Optional[int] = None,
         progress_callback=None,
-        stop_event=None
+        stop_event=None,
     ) -> Optional[Dict]:
         """
-        Processes an entire video offline and saves all radar frames to JSON.
-        Guarantees zero inference jitter and microsecond playback sync during runtime.
-        Returns metadata dict, or None if cancelled via stop_event.
+        Processes an entire video offline, applies track-wide majority class voting
+        across all frames (eliminating mid-track class flickering), and saves to JSON.
         """
         cap = cv2.VideoCapture(video_path)
         if not cap.isOpened():
@@ -148,6 +199,8 @@ class RadarDetector:
         duration = total_frames / fps if fps > 0 else 0.0
 
         self.initialize_projector(width, height)
+        self._class_votes.clear()
+        self._final_track_classes.clear()
 
         frames_data = []
         frame_idx = 0
@@ -172,14 +225,23 @@ class RadarDetector:
 
         cap.release()
 
+        # Retroactive pass: assign each track's final winning class to all of its frames
+        for frame_dict in frames_data:
+            for tgt in frame_dict.get("targets", []):
+                tid = tgt.get("id")
+                if tid in self._final_track_classes:
+                    best_cls_id = self._final_track_classes[tid]
+                    tgt["class_id"] = best_cls_id
+                    tgt["target_class"] = self.model.names.get(best_cls_id, tgt["target_class"])
+
         metadata = {
             "source_video": video_path,
-            "total_frames": total_frames,
+            "total_frames": len(frames_data),
             "fps": fps,
             "width": width,
             "height": height,
-            "duration_seconds": duration,
-            "frames": frames_data
+            "duration_seconds": len(frames_data) / fps if fps > 0 else duration,
+            "frames": frames_data,
         }
 
         out_path = Path(output_json_path)

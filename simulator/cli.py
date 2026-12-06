@@ -27,11 +27,12 @@ def cli():
 @cli.command("analyze")
 @click.option("--input", "-i", "video_path", default="sample.mp4", show_default=True, help="Input video file path.")
 @click.option("--output", "-o", "output_path", default="data/tracks.json", show_default=True, help="Output tracks JSON file path.")
-@click.option("--model", "-m", default="models/yolo11n.pt", show_default=True, help="YOLO model path.")
+@click.option("--model", "-m", default="models/yolo11s.pt", show_default=True, help="YOLO model path.")
 @click.option("--device", "-d", default="cuda:0", show_default=True, help="Compute device ('cuda:0' or 'cpu').")
 @click.option("--conf", default=0.35, show_default=True, help="YOLO confidence threshold.")
+@click.option("--imgsz", default=1280, show_default=True, type=int, help="YOLO inference resolution (e.g. 640, 960, 1280).")
 @click.option("--max-frames", default=None, type=int, help="Optional maximum number of frames to process (useful for testing).")
-def analyze_cmd(video_path: str, output_path: str, model: str, device: str, conf: float, max_frames: int):
+def analyze_cmd(video_path: str, output_path: str, model: str, device: str, conf: float, imgsz: int, max_frames: int):
     """
     Step 1: Analyzes video offline using YOLO + ByteTrack, maps coordinates,
     computes speeds, and exports synchronized radar tracks.
@@ -40,7 +41,7 @@ def analyze_cmd(video_path: str, output_path: str, model: str, device: str, conf
         f"[bold cyan]Radar & RTSP Precompute Analyzer[/bold cyan]\n"
         f"Input Video: [yellow]{video_path}[/yellow]\n"
         f"Output Cache: [green]{output_path}[/green]\n"
-        f"Model: [magenta]{model}[/magenta] (Device: {device})" +
+        f"Model: [magenta]{model}[/magenta] (Device: {device}, imgsz: {imgsz})" +
         (f"\nLimit: [yellow]{max_frames} frames[/yellow]" if max_frames else ""),
         title="Analysis Configuration"
     ))
@@ -48,7 +49,8 @@ def analyze_cmd(video_path: str, output_path: str, model: str, device: str, conf
     config = SimulatorConfig(
         model_path=model,
         device=device,
-        conf_threshold=conf
+        conf_threshold=conf,
+        imgsz=imgsz
     )
 
     try:

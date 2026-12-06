@@ -445,13 +445,19 @@ class MainWindow(QMainWindow):
         yolo_form = QFormLayout()
         self.combo_model = QComboBox()
         self.combo_model.setEditable(True)
-        for m in ("models/yolo11n.pt", "models/yolov8n.pt"):
+        for m in ("models/yolo11s.pt", "models/yolo11n.pt", "models/yolov8n.pt"):
             resolved_m = resolve_resource_path(m)
             if resolved_m.exists():
                 self.combo_model.addItem(str(resolved_m))
         if self.combo_model.count() == 0:
-            self.combo_model.addItem("models/yolo11n.pt")
+            self.combo_model.addItem("models/yolo11s.pt")
         yolo_form.addRow("YOLO Model:", self.combo_model)
+
+        self.combo_imgsz = QComboBox()
+        self.combo_imgsz.addItem("1280 px (Best Accuracy)", 1280)
+        self.combo_imgsz.addItem("960 px (Balanced)", 960)
+        self.combo_imgsz.addItem("640 px (Fastest)", 640)
+        yolo_form.addRow("Input Size:", self.combo_imgsz)
 
         self.combo_device = QComboBox()
         if torch.cuda.is_available():
@@ -693,6 +699,7 @@ class MainWindow(QMainWindow):
             self.edit_video,
             self.edit_tracks,
             self.combo_model,
+            self.combo_imgsz,
             self.combo_device,
             self.spin_conf,
             self.spin_rtsp_port,
@@ -735,6 +742,7 @@ class MainWindow(QMainWindow):
             model_path=self.combo_model.currentText().strip(),
             device=self.combo_device.currentText(),
             conf_threshold=self.spin_conf.value(),
+            imgsz=int(self.combo_imgsz.currentData()),
             road_min_dist_m=self.spin_min_dist.value(),
             road_max_dist_m=self.spin_max_dist.value(),
             road_width_m=self.spin_road_width.value(),
