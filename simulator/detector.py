@@ -74,11 +74,11 @@ class RadarDetector:
         if not is_clipped and self.projector is not None:
             est_w_m, est_h_m = self.projector.estimate_box_size_m(x1, y1, x2, y2)
             # Large vehicles should not be voted as motorcycles, and tiny two-wheelers not as buses/trucks
-            if cls_id == 3 and est_w_m > 2.2 and est_h_m > 2.0:  # motorcycle
+            if cls_id == 3 and est_w_m > 2.6 and est_h_m > 2.6:  # motorcycle
                 weight *= 0.15
-            elif cls_id == 2 and est_w_m > 3.2 and est_h_m > 3.8:  # car on full-size truck/bus
+            elif cls_id == 2 and est_w_m > 4.0 and est_h_m > 4.5:  # car on full-size truck/bus
                 weight *= 0.35
-            elif cls_id in (5, 7) and est_w_m < 1.3 and est_h_m < 1.5:  # bus/truck on tiny two-wheeler
+            elif cls_id in (5, 7) and est_w_m < 1.6 and est_h_m < 2.4:  # bus/truck on tiny two-wheeler
                 weight *= 0.20
 
         votes = self._class_votes[track_id]
@@ -147,12 +147,14 @@ class RadarDetector:
                 x1, y1, x2, y2 = xyxy
                 foot_u = (x1 + x2) / 2.0
                 foot_v = float(y2)
+                is_clipped_v = (y1 <= 6) or (y2 >= frame_h - 6)
 
                 x_m, y_m, speed_kmh, azimuth_deg, lane = self.projector.update_track(
                     track_id=track_id,
                     timestamp=timestamp,
                     u=foot_u,
                     v=foot_v,
+                    is_clipped_v=is_clipped_v,
                 )
 
                 radar_targets.append(
@@ -203,6 +205,8 @@ class RadarDetector:
         self._final_track_classes.clear()
 
         frames_data = []
+        first_measured_speed: Dict[int, float] = {}
+        unmeasured_targets: Dict[int, List[Dict]] = defaultdict(list)
         frame_idx = 0
 
         while cap.isOpened():
@@ -217,7 +221,15 @@ class RadarDetector:
 
             timestamp = frame_idx / fps
             radar_frame = self.process_frame(frame, frame_idx, timestamp)
-            frames_data.append(radar_frame.to_dict())
+            frame_dict = radar_frame.to_dict()
+            for tgt_dict in frame_dict["targets"]:
+                tid = tgt_dict["id"]
+                if self.projector.has_measured_speed(tid):
+                    if tid not in first_measured_speed:
+                        first_measured_speed[tid] = tgt_dict["speed_kmh"]
+                else:
+                    unmeasured_targets[tid].append(tgt_dict)
+            frames_data.append(frame_dict)
 
             frame_idx += 1
             if progress_callback:
@@ -225,7 +237,12 @@ class RadarDetector:
 
         cap.release()
 
-        # Retroactive pass: assign each track's final winning class to all of its frames
+        # Retroactive pass: assign each track's final winning class and backfill initial speeds
+        for tid, tgt_dicts in unmeasured_targets.items():
+            if tid in first_measured_speed:
+                for td in tgt_dicts:
+                    td["speed_kmh"] = first_measured_speed[tid]
+
         for frame_dict in frames_data:
             for tgt in frame_dict.get("targets", []):
                 tid = tgt.get("id")

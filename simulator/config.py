@@ -23,10 +23,10 @@ class SimulatorConfig:
     tracker: str = "bytetrack.yaml"
     vehicle_classes: list = field(default_factory=lambda: [2, 3, 5, 7]) # car, motorcycle, bus, truck
     
-    # Road / Ground Plane Calibration (Default heuristics for road traffic)
-    road_min_dist_m: float = 10.0          # Distance at bottom of camera frame (meters)
-    road_max_dist_m: float = 120.0         # Distance near horizon/vanishing point (meters)
-    road_width_m: float = 14.0             # Approx road width visible (meters)
+    # Road / Ground Plane Calibration (Pinhole defaults for elevated road gantry camera)
+    road_min_dist_m: float = 22.0          # Distance at bottom of camera frame (meters)
+    road_max_dist_m: float = 105.0         # Distance at top of camera frame (meters)
+    road_width_m: float = 14.0             # Apparent road width at min_dist (meters)
     lane_count: int = 3                    # Number of lanes
     
     # Binary paths

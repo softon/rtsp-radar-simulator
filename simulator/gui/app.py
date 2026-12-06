@@ -579,13 +579,13 @@ class MainWindow(QMainWindow):
 
         self.spin_min_dist = QDoubleSpinBox()
         self.spin_min_dist.setRange(1.0, 100.0)
-        self.spin_min_dist.setValue(10.0)
+        self.spin_min_dist.setValue(22.0)
         self.spin_min_dist.setSuffix(" m")
         form.addRow("Min Distance:", self.spin_min_dist)
 
         self.spin_max_dist = QDoubleSpinBox()
         self.spin_max_dist.setRange(20.0, 350.0)
-        self.spin_max_dist.setValue(120.0)
+        self.spin_max_dist.setValue(105.0)
         self.spin_max_dist.setSuffix(" m")
         self.spin_max_dist.valueChanged.connect(self._sync_radar_scope_geometry)
         form.addRow("Max Distance:", self.spin_max_dist)
